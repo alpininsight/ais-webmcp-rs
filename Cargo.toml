@@ -1,0 +1,47 @@
+[package]
+name = "ais-webmcp"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.85"
+resolver = "3"
+description = "Validate and manage WebMCP tool manifests: Rust port of the ais-webmcp manifest core by Alpin Insight Solutions"
+license = "Apache-2.0"
+repository = "https://github.com/alpininsight/ais-webmcp-rs"
+homepage = "https://alpininsight.com"
+documentation = "https://docs.rs/ais-webmcp"
+readme = "README.md"
+authors = ["Alpin Insight Solutions GmbH & Co. KG"]
+keywords = ["webmcp", "mcp", "manifest", "validation", "json-schema"]
+categories = ["command-line-utilities", "development-tools", "web-programming"]
+include = [
+    "/src/**",
+    "/schema/**",
+    "/tests/**",
+    "/Cargo.toml",
+    "/LICENSE",
+    "/NOTICE",
+    "/README.md",
+    "/CHANGELOG.md",
+]
+
+[lib]
+name = "ais_webmcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ais-webmcp"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+jsonschema = { version = "0.65", default-features = false }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml_ng = "0.10"
+thiserror = "2"
+unicode-general-category = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
