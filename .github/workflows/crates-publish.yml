@@ -1,0 +1,169 @@
+name: crates.io publication
+
+# Publish this repository's crate to crates.io with Trusted Publishing (OIDC).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag vX.Y.Z
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crates-publish-${{ github.repository }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CRATE_NAME: ais-webmcp
+  DEPLOY_ENVIRONMENT: crates-ais-webmcp-rs
+
+jobs:
+  publish:
+    name: Publish to crates.io
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: crates-ais-webmcp-rs
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Require a stable tag on main
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$SOURCE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")" == "$(git rev-parse HEAD)" ]]
+          git merge-base --is-ancestor HEAD origin/main
+
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Require the tag version to equal the crate version
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          crate_version="$(cargo metadata --locked --no-deps --format-version 1 \
+            | python3 -c 'import json, sys
+          data = json.load(sys.stdin)
+          versions = [p["version"] for p in data["packages"] if p["name"] == sys.argv[1]]
+          if len(versions) != 1:
+              raise SystemExit("expected exactly one package named " + sys.argv[1])
+          print(versions[0])' "$CRATE_NAME")"
+          tag_version="${SOURCE_TAG#v}"
+          if [[ "$crate_version" != "$tag_version" ]]; then
+            echo "Tag $SOURCE_TAG does not match Cargo.toml version $crate_version" >&2
+            exit 1
+          fi
+          echo "CRATE_VERSION=$crate_version" >> "$GITHUB_ENV"
+
+      - name: cargo fmt --check
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --locked
+
+      - name: cargo package
+        run: cargo package --locked
+
+      - name: Require the protected crates.io environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          name = os.environ["DEPLOY_ENVIRONMENT"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          def gh(path):
+              out = subprocess.run(
+                  ["gh", "api", path], check=True, capture_output=True, text=True
+              ).stdout
+              return json.loads(out)
+
+          env = gh(f"repos/{repo}/environments/{name}")
+          problems = []
+          if env.get("name") != name:
+              problems.append(f"unexpected environment {env.get('name')!r}")
+          if env.get("can_admins_bypass") is not False:
+              problems.append("administrator bypass must be disabled")
+          rules = env.get("protection_rules") or []
+          review = [r for r in rules if r.get("type") == "required_reviewers"]
+          if len(review) != 1:
+              problems.append("exactly one required-reviewer rule is required")
+          else:
+              rule = review[0]
+              if rule.get("prevent_self_review") is not False:
+                  problems.append("the designated owner must be allowed to approve their own dispatch")
+              reviewers = rule.get("reviewers") or []
+              ids = [
+                  (r.get("type"), (r.get("reviewer") or {}).get("login"), (r.get("reviewer") or {}).get("id"))
+                  for r in reviewers
+              ]
+              if ids != [("User", "dkdndes", 1189088)]:
+                  problems.append("required reviewer must be only dkdndes (1189088)")
+          policy = env.get("deployment_branch_policy") or {}
+          if policy.get("custom_branch_policies") is not True or policy.get("protected_branches") is not False:
+              problems.append("custom deployment branch policy is required")
+          branches = gh(f"repos/{repo}/environments/{name}/deployment-branch-policies")
+          names = sorted((b.get("name"), b.get("type", "branch")) for b in branches.get("branch_policies", []))
+          if names != [("main", "branch")]:
+              problems.append("deployment branch policy must allow main only")
+          if problems:
+              raise SystemExit("Environment guard failed: " + "; ".join(problems))
+          print(f"Environment {name}: required reviewer dkdndes, main only, no administrator bypass.")
+          PY
+
+      - name: Authenticate with crates.io through Trusted Publishing
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked
+
+      - name: Verify the published version on crates.io
+        run: |
+          set -euo pipefail
+          url="https://crates.io/api/v1/crates/${CRATE_NAME}/${CRATE_VERSION}"
+          delay=5
+          for attempt in 1 2 3 4 5 6; do
+            code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --user-agent 'alpininsight-crates-publication-check (https://github.com/alpininsight/ais-webmcp-rs)' \
+              --max-time 20 "$url" || true)"
+            if [[ "$code" == "200" ]]; then
+              echo "crates.io reports ${CRATE_NAME} ${CRATE_VERSION} (HTTP 200)."
+              exit 0
+            fi
+            echo "Attempt ${attempt}: HTTP ${code:-none}; retrying in ${delay}s."
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
+          echo "crates.io did not report ${CRATE_NAME} ${CRATE_VERSION}." >&2
+          exit 1
+

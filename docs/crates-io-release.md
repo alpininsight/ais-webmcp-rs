@@ -1,0 +1,43 @@
+# crates.io release
+
+The crate `ais-webmcp` is published to [crates.io](https://crates.io/crates/ais-webmcp)
+by the workflow `.github/workflows/crates-publish.yml` in this repository.
+The workflow uses crates.io Trusted Publishing (OIDC): it exchanges a GitHub
+OIDC token for a short-lived crates.io token. The repository stores no
+crates.io token.
+
+## Trusted Publisher on crates.io
+
+crates.io binds a Trusted Publisher to the repository and the workflow file.
+After the crate exists on crates.io, the owner adds it under
+crates.io -> crate `ais-webmcp` -> Settings -> Trusted Publishing:
+
+| Field | Value |
+|---|---|
+| Repository owner | `alpininsight` |
+| Repository name | `ais-webmcp-rs` |
+| Workflow filename | `crates-publish.yml` |
+| Environment | `crates-ais-webmcp-rs` |
+
+The first version is published once by hand by the owner, because a Trusted
+Publisher can only be added to a crate that already exists.
+
+## Publishing a version
+
+1. The release is promoted to `main` and tagged `vX.Y.Z`. The tag must point at
+   the `main` head, and `X.Y.Z` must equal `version` in `Cargo.toml`.
+2. Start the workflow on `main` with that tag:
+
+   ```sh
+   gh workflow run crates-publish.yml --repo alpininsight/ais-webmcp-rs --ref main -f tag=vX.Y.Z
+   ```
+
+3. The job waits for approval on the environment `crates-ais-webmcp-rs`.
+4. Before the upload, the workflow checks the tag, the crate version and the
+   environment protection, then runs `cargo fmt --check`,
+   `cargo clippy --all-targets -- -D warnings`, `cargo test --locked` and
+   `cargo package --locked`.
+5. After `cargo publish --locked`, the workflow checks that
+   `https://crates.io/api/v1/crates/ais-webmcp/<version>` returns HTTP 200.
+
+Published versions cannot be replaced, only yanked.
