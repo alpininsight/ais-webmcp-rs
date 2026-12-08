@@ -41,3 +41,19 @@ Publisher can only be added to a crate that already exists.
    `https://crates.io/api/v1/crates/ais-webmcp/<version>` returns HTTP 200.
 
 Published versions cannot be replaced, only yanked.
+
+## Already published versions
+
+The first version is published once by hand by the owner. The workflow has a
+first job, `publication-status`, that has no environment and therefore never
+waits for an approval. It checks
+`https://crates.io/api/v1/crates/ais-webmcp/<version>`:
+
+| HTTP status | Meaning | Publish job |
+|---|---|---|
+| 200 | already published | skipped: no deployment, no environment approval, no upload |
+| 404 | not published yet | runs and waits for the environment approval |
+| any other status | unknown | the check fails, nothing is published |
+
+A dispatch for a version that is already on crates.io therefore ends green
+without an approval request. The result is written to the step summary.

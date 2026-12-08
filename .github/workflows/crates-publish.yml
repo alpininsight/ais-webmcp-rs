@@ -21,9 +21,85 @@ env:
   DEPLOY_ENVIRONMENT: crates-ais-webmcp-rs
 
 jobs:
+  publication-status:
+    # No environment: this check must never wait for an approval. It decides
+    # whether the publish job runs at all. The first version is published by
+    # hand by the owner, so a later dispatch for that tag finds it on crates.io.
+    name: Check whether the version is already on crates.io
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      already_published: ${{ steps.crates.outputs.already_published }}
+      version: ${{ steps.crates.outputs.version }}
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Require a stable tag on main
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$SOURCE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")" == "$(git rev-parse HEAD)" ]]
+          git merge-base --is-ancestor HEAD origin/main
+
+      - name: Check crates.io for this version
+        id: crates
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import sys, tomllib
+          print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          tag_version="${SOURCE_TAG#v}"
+          if [[ "$version" != "$tag_version" ]]; then
+            echo "Tag $SOURCE_TAG does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+          url="https://crates.io/api/v1/crates/${CRATE_NAME}/${version}"
+          code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --user-agent 'alpininsight-crates-publication-check (https://github.com/alpininsight/ais-webmcp-rs)' \
+            --max-time 20 "$url" || true)"
+          case "$code" in
+            200) already=true ;;
+            404) already=false ;;
+            *)
+              echo "Unexpected HTTP status ${code:-none} from crates.io for ${CRATE_NAME} ${version}." >&2
+              exit 1
+              ;;
+          esac
+          {
+            echo "already_published=$already"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## crates.io publication status"
+            echo
+            if [[ "$already" == "true" ]]; then
+              echo "> [!NOTE]"
+              echo "> \`${CRATE_NAME} ${version}\` is already published on crates.io (HTTP 200)."
+              echo "> The publish job is skipped: no deployment, no environment approval, no dry run, no upload."
+            else
+              echo "\`${CRATE_NAME} ${version}\` is not on crates.io yet (HTTP 404). The publish job runs and waits for the environment approval."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     name: Publish to crates.io
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: publication-status
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      && needs.publication-status.outputs.already_published != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: crates-ais-webmcp-rs
