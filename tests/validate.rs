@@ -464,6 +464,35 @@ fn invisible_or_control_characters_fail_names_and_descriptions() {
         ("name zero-width", json!({"name": "Probe\u{200b}"})),
         ("id control", json!({"id": "pro\u{0007}be"})),
         ("title bidi", json!({"title": "Probe\u{202e}"})),
+        // Reserved Default_Ignorable code points in the Tags block (U+E0000..U+E0FFF).
+        (
+            "description reserved e0000",
+            json!({"description": "Hello\u{e0000}world"}),
+        ),
+        (
+            "description reserved e0002",
+            json!({"description": "Hello\u{e0002}world"}),
+        ),
+        (
+            "description reserved e001f",
+            json!({"description": "Hello\u{e001f}world"}),
+        ),
+        (
+            "description reserved e0080",
+            json!({"description": "Hello\u{e0080}world"}),
+        ),
+        (
+            "description reserved e00ff",
+            json!({"description": "Hello\u{e00ff}world"}),
+        ),
+        (
+            "description reserved e01f0",
+            json!({"description": "Hello\u{e01f0}world"}),
+        ),
+        (
+            "description reserved e0fff",
+            json!({"description": "Hello\u{e0fff}world"}),
+        ),
     ];
     for (label, overrides) in hidden {
         let result = check(&probe(overrides));
@@ -474,6 +503,9 @@ fn invisible_or_control_characters_fail_names_and_descriptions() {
     for text in [
         "Liste des caf\u{e9}s et des \u{5de5}\u{5177}.",
         "cafe\u{0301}",
+        // Unassigned, but just outside the Tags block and not Default_Ignorable.
+        "Hello\u{dffff}world",
+        "Hello\u{e1000}world",
     ] {
         let result = check(&probe(json!({"description": text})));
         assert!(result.ok, "{:?}", result.issues);

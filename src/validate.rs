@@ -80,7 +80,7 @@ const DEFAULT_IGNORABLE_EXTRA: [(u32, u32); 10] = [
     (0xFE00, 0xFE0F),
     (0xFFA0, 0xFFA0),
     (0xFFF0, 0xFFF8),
-    (0xE0100, 0xE01EF),
+    (0xE0000, 0xE0FFF),
 ];
 
 // Subschema keywords only. const, default, enum and examples are instance data.
