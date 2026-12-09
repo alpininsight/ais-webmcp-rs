@@ -464,6 +464,11 @@ fn invisible_or_control_characters_fail_names_and_descriptions() {
         ("name zero-width", json!({"name": "Probe\u{200b}"})),
         ("id control", json!({"id": "pro\u{0007}be"})),
         ("title bidi", json!({"title": "Probe\u{202e}"})),
+        (
+            "description mongolian fvs four",
+            json!({"description": "Hello\u{180f}world"}),
+        ),
+        ("name mongolian fvs one", json!({"name": "Probe\u{180b}"})),
         // Reserved Default_Ignorable code points in the Tags block (U+E0000..U+E0FFF).
         (
             "description reserved e0000",
@@ -503,6 +508,9 @@ fn invisible_or_control_characters_fail_names_and_descriptions() {
     for text in [
         "Liste des caf\u{e9}s et des \u{5de5}\u{5177}.",
         "cafe\u{0301}",
+        // U+1810 MONGOLIAN DIGIT ZERO follows the Mongolian free variation
+        // selectors (U+180B..U+180F) but is a visible digit, not ignorable.
+        "Seite \u{1810}",
         // Unassigned, but just outside the Tags block and not Default_Ignorable.
         "Hello\u{dffff}world",
         "Hello\u{e1000}world",
