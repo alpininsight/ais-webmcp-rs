@@ -51,7 +51,14 @@ jobs:
           [[ "$GITHUB_REF" == "refs/heads/main" ]]
           [[ "$SOURCE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           [[ "$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")" == "$(git rev-parse HEAD)" ]]
-          git merge-base --is-ancestor HEAD origin/main
+          # The tag must point at the main head (docs/crates-io-release.md).
+          # Fetch main explicitly: a checkout of ref=<tag> may not create
+          # refs/remotes/origin/main.
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
+            echo "Tag $SOURCE_TAG ($(git rev-parse --short HEAD)) is not the main head ($(git rev-parse --short refs/remotes/origin/main))." >&2
+            exit 1
+          fi
 
       - name: Check crates.io for this version
         id: crates
@@ -123,7 +130,14 @@ jobs:
           [[ "$GITHUB_REF" == "refs/heads/main" ]]
           [[ "$SOURCE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           [[ "$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")" == "$(git rev-parse HEAD)" ]]
-          git merge-base --is-ancestor HEAD origin/main
+          # The tag must point at the main head (docs/crates-io-release.md).
+          # Fetch main explicitly: a checkout of ref=<tag> may not create
+          # refs/remotes/origin/main.
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
+            echo "Tag $SOURCE_TAG ($(git rev-parse --short HEAD)) is not the main head ($(git rev-parse --short refs/remotes/origin/main))." >&2
+            exit 1
+          fi
 
       - name: Install the Rust toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
