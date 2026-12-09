@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.0.1 (unreleased)
+## 0.0.2 (unreleased)
+
+- Crate version set to `0.0.2`, the GitVersion release version for the next release.
+
+## 0.0.1 (2026-12-08)
 
 - First version: Rust port of the manifest core of the Python package `ais-webmcp`.
 - Embedded manifest JSON Schema (draft 2020-12), shared with the Python package.
