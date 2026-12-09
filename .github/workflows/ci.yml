@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Public package repository: contributor CI runs on GitHub-hosted runners.
+jobs:
+  repository-policy:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: alpininsight/.github/.github/workflows/repository-policy.yml@86d0d1798b1aa0c6ced5362470ad14eb0301aae9 # public catalog
+    with:
+      main_branch: main
+      develop_branch: develop
+      allow_develop_fork_prs: true
+      policy_revision: 86d0d1798b1aa0c6ced5362470ad14eb0301aae9
+      policy_sha256: fddb3374432d7f8c9b040d6d7410fa906c92a536729b7edb7f30873f395112cb
+
+  rust:
+    name: rust / Rust (${{ matrix.toolchain }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # stable, plus the minimum supported Rust version from Cargo.toml (rust-version)
+        toolchain: [stable, '1.85.0']
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ matrix.toolchain }}
+          components: rustfmt, clippy
+
+      - name: Show toolchain versions
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+
+      - name: cargo fmt --check
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --locked
+
+      - name: cargo package
+        run: cargo package --locked
+
+      - name: cargo publish --dry-run
+        run: cargo publish --locked --dry-run
+
+  gate:
+    name: Rust Quality Gate
+    needs: [rust]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every Rust toolchain to pass
+        env:
+          RUST_RESULT: ${{ needs.rust.result }}
+        run: |
+          set -euo pipefail
+          test "$RUST_RESULT" = success
