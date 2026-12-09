@@ -479,6 +479,9 @@ fn invisible_or_control_characters_fail_names_and_descriptions() {
     for text in [
         "Liste des caf\u{e9}s et des \u{5de5}\u{5177}.",
         "cafe\u{0301}",
+        // U+1810 MONGOLIAN DIGIT ZERO follows the Mongolian free variation
+        // selectors (U+180B..U+180F) but is a visible digit, not ignorable.
+        "Seite \u{1810}",
     ] {
         let result = check(&probe(json!({"description": text})));
         assert!(result.ok, "{:?}", result.issues);
