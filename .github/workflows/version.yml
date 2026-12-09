@@ -2,6 +2,13 @@ name: Version
 
 # Calculates the GitVersion version from GitVersion.yml and compares it with
 # the crate version in Cargo.toml. Read-only; it creates no tag or release.
+#
+# GitVersion.yml is the org standard (branch increment Patch on main and
+# develop). GitVersion applies that Patch increment once per version source,
+# also for commits whose subject is no-bump (chore, ci, docs, merge commits
+# such as the develop -> main promotion). So develop and main after the next
+# promotion report 0.0.2 (develop: 0.0.2-alpha.N) while main on the tag
+# v0.0.1 reports 0.0.1. The crate version in Cargo.toml follows that value.
 on:
   pull_request:
   push:
@@ -90,8 +97,10 @@ jobs:
               echo "> The crate version differs from GitVersion MajorMinorPatch."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-          # Stable branches must agree; pull requests and develop report only,
-          # because GitVersion counts the bump of changes not yet released.
+          # main must agree (stable release branch). Pull requests and develop
+          # report only: develop is the integration branch and may carry the
+          # next GitVersion version before the release pull request sets
+          # Cargo.toml to it.
           if [[ "$status" == drift && "$EVENT_NAME" == push && "$REF_NAME" == main ]]; then
             echo "Cargo.toml ($crate_version) does not match GitVersion ($GITVERSION_MMP) on main." >&2
             exit 1
