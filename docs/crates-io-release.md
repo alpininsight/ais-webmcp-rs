@@ -33,11 +33,15 @@ Publisher can only be added to a crate that already exists.
    ```
 
 3. The job waits for approval on the environment `crates-ais-webmcp-rs`.
-4. Before the upload, the workflow checks the tag, the crate version and the
-   environment protection, then runs `cargo fmt --check`,
-   `cargo clippy --all-targets -- -D warnings`, `cargo test --locked` and
-   `cargo package --locked`.
-5. After `cargo publish --locked`, the workflow checks that
+4. Before the upload, the workflow checks the tag (it must point at the
+   `main` head), the crate version and the environment protection, then runs
+   `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+   `cargo test --locked` and `cargo package --locked`.
+5. Directly before `cargo publish --locked`, the workflow fetches `main` again
+   and checks once more that the tag points at the `main` head. `main` can
+   move on while the environment approval is pending; in that case nothing is
+   uploaded.
+6. After `cargo publish --locked`, the workflow checks that
    `https://crates.io/api/v1/crates/ais-webmcp/<version>` returns HTTP 200.
 
 Published versions cannot be replaced, only yanked.
@@ -46,8 +50,9 @@ Published versions cannot be replaced, only yanked.
 
 The first version is published once by hand by the owner. The workflow has a
 first job, `publication-status`, that has no environment and therefore never
-waits for an approval. It checks
-`https://crates.io/api/v1/crates/ais-webmcp/<version>`:
+waits for an approval. It first checks that the tag is a stable `vX.Y.Z`,
+points at the checked-out commit and equals `version` in `Cargo.toml`. Then it
+checks `https://crates.io/api/v1/crates/ais-webmcp/<version>`:
 
 | HTTP status | Meaning | Publish job |
 |---|---|---|
@@ -56,4 +61,8 @@ waits for an approval. It checks
 | any other status | unknown | the check fails, nothing is published |
 
 A dispatch for a version that is already on crates.io therefore ends green
-without an approval request. The result is written to the step summary.
+without an approval request. The result is written to the step summary. This
+also holds for an older tag that is no longer the `main` head: the check that
+the tag points at the `main` head runs in `publication-status` only when the
+version is not on crates.io yet (HTTP 404), so it cannot turn a dispatch for an
+already published version red.

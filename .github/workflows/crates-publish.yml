@@ -43,7 +43,7 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - name: Require a stable tag on main
+      - name: Require a stable tag
         env:
           SOURCE_TAG: ${{ inputs.tag }}
         run: |
@@ -51,14 +51,6 @@ jobs:
           [[ "$GITHUB_REF" == "refs/heads/main" ]]
           [[ "$SOURCE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           [[ "$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")" == "$(git rev-parse HEAD)" ]]
-          # The tag must point at the main head (docs/crates-io-release.md).
-          # Fetch main explicitly: a checkout of ref=<tag> may not create
-          # refs/remotes/origin/main.
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
-            echo "Tag $SOURCE_TAG ($(git rev-parse --short HEAD)) is not the main head ($(git rev-parse --short refs/remotes/origin/main))." >&2
-            exit 1
-          fi
 
       - name: Check crates.io for this version
         id: crates
@@ -100,6 +92,24 @@ jobs:
               echo "\`${CRATE_NAME} ${version}\` is not on crates.io yet (HTTP 404). The publish job runs and waits for the environment approval."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Only a version that is not on crates.io yet is going to be published.
+      # A dispatch for an already published version (for example the old tag
+      # v0.0.1 after main moved on) ends green with the note above.
+      - name: Require the tag to point at the main head
+        if: steps.crates.outputs.already_published != 'true'
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          # The tag must point at the main head (docs/crates-io-release.md).
+          # Fetch main explicitly: a checkout of ref=<tag> may not create
+          # refs/remotes/origin/main.
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [[ "$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
+            echo "Tag $SOURCE_TAG ($(git rev-parse --short "refs/tags/${SOURCE_TAG}^{commit}")) is not the main head ($(git rev-parse --short refs/remotes/origin/main))." >&2
+            exit 1
+          fi
 
   publish:
     name: Publish to crates.io
@@ -231,6 +241,19 @@ jobs:
       - name: Authenticate with crates.io through Trusted Publishing
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      # main can move on between the earlier check and the upload, for
+      # example while the environment approval is pending. Check again.
+      - name: Require the tag to still point at the main head
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [[ "$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
+            echo "Tag $SOURCE_TAG ($(git rev-parse --short "refs/tags/${SOURCE_TAG}^{commit}")) is no longer the main head ($(git rev-parse --short refs/remotes/origin/main)). Nothing is uploaded." >&2
+            exit 1
+          fi
 
       - name: cargo publish
         env:
