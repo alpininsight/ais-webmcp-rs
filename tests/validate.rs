@@ -464,6 +464,11 @@ fn invisible_or_control_characters_fail_names_and_descriptions() {
         ("name zero-width", json!({"name": "Probe\u{200b}"})),
         ("id control", json!({"id": "pro\u{0007}be"})),
         ("title bidi", json!({"title": "Probe\u{202e}"})),
+        (
+            "description mongolian fvs four",
+            json!({"description": "Hello\u{180f}world"}),
+        ),
+        ("name mongolian fvs one", json!({"name": "Probe\u{180b}"})),
     ];
     for (label, overrides) in hidden {
         let result = check(&probe(overrides));
