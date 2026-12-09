@@ -1,0 +1,282 @@
+name: crates.io publication
+
+# Publish this repository's crate to crates.io with Trusted Publishing (OIDC).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag vX.Y.Z
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crates-publish-${{ github.repository }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CRATE_NAME: ais-webmcp
+  DEPLOY_ENVIRONMENT: crates-ais-webmcp-rs
+
+jobs:
+  publication-status:
+    # No environment: this check must never wait for an approval. It decides
+    # whether the publish job runs at all. The first version is published by
+    # hand by the owner, so a later dispatch for that tag finds it on crates.io.
+    name: Check whether the version is already on crates.io
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      already_published: ${{ steps.crates.outputs.already_published }}
+      version: ${{ steps.crates.outputs.version }}
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Require a stable tag
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$SOURCE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")" == "$(git rev-parse HEAD)" ]]
+
+      - name: Check crates.io for this version
+        id: crates
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import sys, tomllib
+          print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          tag_version="${SOURCE_TAG#v}"
+          if [[ "$version" != "$tag_version" ]]; then
+            echo "Tag $SOURCE_TAG does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+          url="https://crates.io/api/v1/crates/${CRATE_NAME}/${version}"
+          code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --user-agent 'alpininsight-crates-publication-check (https://github.com/alpininsight/ais-webmcp-rs)' \
+            --max-time 20 "$url" || true)"
+          case "$code" in
+            200) already=true ;;
+            404) already=false ;;
+            *)
+              echo "Unexpected HTTP status ${code:-none} from crates.io for ${CRATE_NAME} ${version}." >&2
+              exit 1
+              ;;
+          esac
+          {
+            echo "already_published=$already"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## crates.io publication status"
+            echo
+            if [[ "$already" == "true" ]]; then
+              echo "> [!NOTE]"
+              echo "> \`${CRATE_NAME} ${version}\` is already published on crates.io (HTTP 200)."
+              echo "> The publish job is skipped: no deployment, no environment approval, no dry run, no upload."
+            else
+              echo "\`${CRATE_NAME} ${version}\` is not on crates.io yet (HTTP 404). The publish job runs and waits for the environment approval."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Only a version that is not on crates.io yet is going to be published.
+      # A dispatch for an already published version (for example the old tag
+      # v0.0.1 after main moved on) ends green with the note above.
+      - name: Require the tag to point at the main head
+        if: steps.crates.outputs.already_published != 'true'
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          # The tag must point at the main head (docs/crates-io-release.md).
+          # Fetch main explicitly: a checkout of ref=<tag> may not create
+          # refs/remotes/origin/main.
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [[ "$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
+            echo "Tag $SOURCE_TAG ($(git rev-parse --short "refs/tags/${SOURCE_TAG}^{commit}")) is not the main head ($(git rev-parse --short refs/remotes/origin/main))." >&2
+            exit 1
+          fi
+
+  publish:
+    name: Publish to crates.io
+    needs: publication-status
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      && needs.publication-status.outputs.already_published != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: crates-ais-webmcp-rs
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Require a stable tag on main
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$SOURCE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")" == "$(git rev-parse HEAD)" ]]
+          # The tag must point at the main head (docs/crates-io-release.md).
+          # Fetch main explicitly: a checkout of ref=<tag> may not create
+          # refs/remotes/origin/main.
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
+            echo "Tag $SOURCE_TAG ($(git rev-parse --short HEAD)) is not the main head ($(git rev-parse --short refs/remotes/origin/main))." >&2
+            exit 1
+          fi
+
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Require the tag version to equal the crate version
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          crate_version="$(cargo metadata --locked --no-deps --format-version 1 \
+            | python3 -c 'import json, sys
+          data = json.load(sys.stdin)
+          versions = [p["version"] for p in data["packages"] if p["name"] == sys.argv[1]]
+          if len(versions) != 1:
+              raise SystemExit("expected exactly one package named " + sys.argv[1])
+          print(versions[0])' "$CRATE_NAME")"
+          tag_version="${SOURCE_TAG#v}"
+          if [[ "$crate_version" != "$tag_version" ]]; then
+            echo "Tag $SOURCE_TAG does not match Cargo.toml version $crate_version" >&2
+            exit 1
+          fi
+          echo "CRATE_VERSION=$crate_version" >> "$GITHUB_ENV"
+
+      - name: cargo fmt --check
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --locked
+
+      - name: cargo package
+        run: cargo package --locked
+
+      - name: Require the protected crates.io environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          name = os.environ["DEPLOY_ENVIRONMENT"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          def gh(path):
+              out = subprocess.run(
+                  ["gh", "api", path], check=True, capture_output=True, text=True
+              ).stdout
+              return json.loads(out)
+
+          env = gh(f"repos/{repo}/environments/{name}")
+          problems = []
+          if env.get("name") != name:
+              problems.append(f"unexpected environment {env.get('name')!r}")
+          if env.get("can_admins_bypass") is not False:
+              problems.append("administrator bypass must be disabled")
+          rules = env.get("protection_rules") or []
+          review = [r for r in rules if r.get("type") == "required_reviewers"]
+          if len(review) != 1:
+              problems.append("exactly one required-reviewer rule is required")
+          else:
+              rule = review[0]
+              if rule.get("prevent_self_review") is not False:
+                  problems.append("the designated owner must be allowed to approve their own dispatch")
+              reviewers = rule.get("reviewers") or []
+              ids = [
+                  (r.get("type"), (r.get("reviewer") or {}).get("login"), (r.get("reviewer") or {}).get("id"))
+                  for r in reviewers
+              ]
+              if ids != [("User", "dkdndes", 1189088)]:
+                  problems.append("required reviewer must be only dkdndes (1189088)")
+          policy = env.get("deployment_branch_policy") or {}
+          if policy.get("custom_branch_policies") is not True or policy.get("protected_branches") is not False:
+              problems.append("custom deployment branch policy is required")
+          branches = gh(f"repos/{repo}/environments/{name}/deployment-branch-policies")
+          names = sorted((b.get("name"), b.get("type", "branch")) for b in branches.get("branch_policies", []))
+          if names != [("main", "branch")]:
+              problems.append("deployment branch policy must allow main only")
+          if problems:
+              raise SystemExit("Environment guard failed: " + "; ".join(problems))
+          print(f"Environment {name}: required reviewer dkdndes, main only, no administrator bypass.")
+          PY
+
+      - name: Authenticate with crates.io through Trusted Publishing
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      # main can move on between the earlier check and the upload, for
+      # example while the environment approval is pending. Check again.
+      - name: Require the tag to still point at the main head
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [[ "$(git rev-parse "refs/tags/${SOURCE_TAG}^{commit}")" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
+            echo "Tag $SOURCE_TAG ($(git rev-parse --short "refs/tags/${SOURCE_TAG}^{commit}")) is no longer the main head ($(git rev-parse --short refs/remotes/origin/main)). Nothing is uploaded." >&2
+            exit 1
+          fi
+
+      - name: cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked
+
+      - name: Verify the published version on crates.io
+        run: |
+          set -euo pipefail
+          url="https://crates.io/api/v1/crates/${CRATE_NAME}/${CRATE_VERSION}"
+          delay=5
+          for attempt in 1 2 3 4 5 6; do
+            code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --user-agent 'alpininsight-crates-publication-check (https://github.com/alpininsight/ais-webmcp-rs)' \
+              --max-time 20 "$url" || true)"
+            if [[ "$code" == "200" ]]; then
+              echo "crates.io reports ${CRATE_NAME} ${CRATE_VERSION} (HTTP 200)."
+              exit 0
+            fi
+            echo "Attempt ${attempt}: HTTP ${code:-none}; retrying in ${delay}s."
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
+          echo "crates.io did not report ${CRATE_NAME} ${CRATE_VERSION}." >&2
+          exit 1
+
