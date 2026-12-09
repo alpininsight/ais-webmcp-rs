@@ -1,0 +1,98 @@
+name: Version
+
+# Calculates the GitVersion version from GitVersion.yml and compares it with
+# the crate version in Cargo.toml. Read-only; it creates no tag or release.
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Public package repository: runs on GitHub-hosted runners. The central
+# GitVersion reusable lives in the private catalog, which public callers
+# cannot use.
+jobs:
+  version:
+    name: version / Calculate version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      major_minor_patch: ${{ steps.gitversion.outputs.MajorMinorPatch }}
+    steps:
+      - name: Checkout with full history and tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: gittools/actions/gitversion/setup@7417b1089e2c7de93510f1901d656ddf60bb024f # v4.7.0
+        with:
+          versionSpec: 6.8.x
+
+      - id: gitversion
+        uses: gittools/actions/gitversion/execute@7417b1089e2c7de93510f1901d656ddf60bb024f # v4.7.0
+        env:
+          Git_Branch: ${{ github.head_ref || github.ref_name }}
+        with:
+          configFilePath: GitVersion.yml
+          disableNormalization: true
+          overrideConfig: update-build-number=false
+
+      - name: Compare GitVersion with the crate version
+        env:
+          GITVERSION_MMP: ${{ steps.gitversion.outputs.MajorMinorPatch }}
+          GITVERSION_SEMVER: ${{ steps.gitversion.outputs.SemVer }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          crate_version="$(python3 -c 'import tomllib
+          print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          lock_version="$(python3 -c 'import tomllib
+          lock = tomllib.load(open("Cargo.lock", "rb"))
+          versions = [p["version"] for p in lock["package"] if p["name"] == "ais-webmcp"]
+          print(versions[0] if len(versions) == 1 else "")')"
+          status=ok
+          if [[ "$crate_version" != "$GITVERSION_MMP" ]]; then
+            status=drift
+          fi
+          if [[ -n "$lock_version" && "$lock_version" != "$crate_version" ]]; then
+            status=drift
+          fi
+          {
+            echo "## Version"
+            echo
+            echo "| Source | Version |"
+            echo "|---|---|"
+            echo "| GitVersion MajorMinorPatch | \`$GITVERSION_MMP\` |"
+            echo "| GitVersion SemVer | \`$GITVERSION_SEMVER\` |"
+            echo "| \`Cargo.toml\` | \`$crate_version\` |"
+            echo "| \`Cargo.lock\` | \`${lock_version:-not found}\` |"
+            echo
+            if [[ "$status" == ok ]]; then
+              echo "The crate version matches GitVersion."
+            else
+              echo "> [!WARNING]"
+              echo "> The crate version differs from GitVersion MajorMinorPatch."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Stable branches must agree; pull requests and develop report only,
+          # because GitVersion counts the bump of changes not yet released.
+          if [[ "$status" == drift && "$EVENT_NAME" == push && "$REF_NAME" == main ]]; then
+            echo "Cargo.toml ($crate_version) does not match GitVersion ($GITVERSION_MMP) on main." >&2
+            exit 1
+          fi
