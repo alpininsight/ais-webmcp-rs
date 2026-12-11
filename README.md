@@ -1,5 +1,10 @@
 # ais-webmcp (Rust)
 
+[![crates.io](https://img.shields.io/crates/v/ais-webmcp.svg)](https://crates.io/crates/ais-webmcp)
+[![docs.rs](https://docs.rs/ais-webmcp/badge.svg)](https://docs.rs/ais-webmcp)
+[![CI](https://github.com/alpininsight/ais-webmcp-rs/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/alpininsight/ais-webmcp-rs/actions/workflows/ci.yml?query=branch%3Adevelop)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Rust port of the language-neutral core of
 [`ais-webmcp`](https://github.com/alpininsight/ais-webmcp) by Alpin Insight Solutions:
 load and validate [WebMCP](https://github.com/webmachinelearning/webmcp) tool manifests
@@ -8,6 +13,11 @@ Python validator.
 
 The crate is a **library** (`ais_webmcp`) and a **command line tool** (`ais-webmcp`).
 No browser, no live page, no network: the validator never executes tools.
+
+Links: [crates.io](https://crates.io/crates/ais-webmcp) ·
+[API docs on docs.rs](https://docs.rs/ais-webmcp) ·
+[documentation](https://insight-ui-webmcp.alpininsight.ai/) ·
+Python package and CLI: [`ais-webmcp`](https://github.com/alpininsight/ais-webmcp)
 
 ## Install
 
@@ -45,7 +55,7 @@ if !result.ok {
 # Ok::<(), ais_webmcp::Error>(())
 ```
 
-Public API in 0.0.1:
+Public API:
 
 - `validate`: `validate_data`, `validate_path`, `load_manifest`, `ValidationResult`,
   `ValidationIssue`, `ValidationFinding`, `exit_code`, `render_text`, `render_json`,
@@ -56,7 +66,7 @@ Public API in 0.0.1:
 - `listing`: read-only tool listing (`list_path`, `list_manifests`).
 - `schema`: the embedded manifest JSON Schema (`load_schema`, `builtin_profiles`).
 
-## Scope of 0.0.1
+## Scope
 
 Included: manifest schema (embedded, shared with the Python package), validation with the
 same semantic rules as `ais_webmcp.validate` (stable ids, schema key aliases, output
@@ -64,7 +74,7 @@ schemas, `ALLOWED_ANNOTATIONS`, consequential tools need an explicit `enabled`, 
 control characters, soft maxima), the `webpage` profile, `validate` and `list` commands.
 
 Not included yet: the browser runtime (`register.js`, published on npm as
-`@alpininsightsolutions/webmcp`), and the Python commands `init`, `doctor`/`status`,
+[`@alpininsightsolutions/webmcp`](https://www.npmjs.com/package/@alpininsightsolutions/webmcp)), and the Python commands `init`, `doctor`/`status`,
 `diff` and `export`.
 
 Known differences to the Python package: the wording of messages that come from the JSON
