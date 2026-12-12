@@ -1,0 +1,94 @@
+name: Release
+
+# GitHub Release for a reviewed main commit. GitVersion (GitVersion.yml)
+# calculates the version; the public release reusable creates or reuses the
+# release and its tag on that exact commit. Manual dispatch only, and
+# `release` defaults to false, so a dispatch without it only calculates and
+# validates the release identity.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Create the reviewed main GitHub Release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+# Public package repository: the central release reusable is in the private
+# catalog, which public callers cannot use. The public catalog
+# alpininsight/.github provides create-release.yml; its callers pin a reviewed
+# full commit SHA plus the script digests.
+jobs:
+  version:
+    name: version / Calculate version
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      major_minor_patch: ${{ steps.gitversion.outputs.MajorMinorPatch }}
+    steps:
+      - name: Require main
+        env:
+          SOURCE_REF: ${{ github.ref }}
+        run: test "$SOURCE_REF" = refs/heads/main
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: gittools/actions/gitversion/setup@7417b1089e2c7de93510f1901d656ddf60bb024f # v4.7.0
+        with:
+          versionSpec: 6.8.x
+
+      - id: gitversion
+        uses: gittools/actions/gitversion/execute@7417b1089e2c7de93510f1901d656ddf60bb024f # v4.7.0
+        env:
+          Git_Branch: ${{ github.ref_name }}
+        with:
+          configFilePath: GitVersion.yml
+          disableNormalization: true
+          overrideConfig: update-build-number=false
+
+      - name: Require the crate version to equal GitVersion
+        env:
+          GITVERSION_MMP: ${{ steps.gitversion.outputs.MajorMinorPatch }}
+        run: |
+          set -euo pipefail
+          crate_version="$(python3 -c 'import tomllib
+          print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          if [[ "$crate_version" != "$GITVERSION_MMP" ]]; then
+            echo "Cargo.toml version $crate_version does not match GitVersion $GITVERSION_MMP on main." >&2
+            exit 1
+          fi
+          echo "Cargo.toml and GitVersion agree on $crate_version."
+
+  release:
+    name: release / GitHub Release
+    needs: version
+    permissions:
+      contents: write
+    uses: alpininsight/.github/.github/workflows/create-release.yml@7152544c2f591ed277e17894db9ad11f551b3069 # public catalog
+    with:
+      release_kind: stable
+      rc_number: '1'
+      target_version: ${{ needs.version.outputs.major_minor_patch }}
+      checkout_ref: ${{ github.sha }}
+      create: ${{ inputs.release }}
+      require_main: true
+      contract_revision: 7152544c2f591ed277e17894db9ad11f551b3069
+      contract_sha256: 965f1bbf6a488b332462b71b462393510ce0b5cbea3470bc28de050acbea780a
+      release_sha256: a185829727f9f09fedf11aff3641106e1917beaf397944bee9b3abb3eafc56b4
